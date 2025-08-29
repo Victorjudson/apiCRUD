@@ -7,6 +7,15 @@ from store.models.product import ProductModel
 from store.schemas.product import ProductIn, ProductOut, ProductUpdate, ProductUpdateOut
 from store.core.exceptions import NotFoundException
 
+class ProductInsertException(Exception):
+    def __init__(self, message="Erro ao inserir produto"):
+        self.message = message
+        super().__init__(self.message)
+
+async def filter_by_price(self, min_price: float, max_price: float) -> List[ProductOut]:
+    cursor = self.collection.find({"price": {"$gt": min_price, "$lt": max_price}})
+    return [ProductOut(**doc) async for doc in cursor]
+
 
 class ProductUsecase:
     def __init__(self) -> None:
@@ -15,10 +24,12 @@ class ProductUsecase:
         self.collection = self.database.get_collection("products")
 
     async def create(self, body: ProductIn) -> ProductOut:
-        product_model = ProductModel(**body.model_dump())
-        await self.collection.insert_one(product_model.model_dump())
-
-        return ProductOut(**product_model.model_dump())
+        try:
+            product_model = ProductModel(**body.model_dump())
+            await self.collection.insert_one(product_model.model_dump())
+            return ProductOut(**product_model.model_dump()) 
+        except Exception as e:
+            raise ProductInsertException(message=f"Erro ao inserir produto: {str(e)}")
 
     async def get(self, id: UUID) -> ProductOut:
         result = await self.collection.find_one({"id": id})
@@ -32,11 +43,15 @@ class ProductUsecase:
         return [ProductOut(**item) async for item in self.collection.find()]
 
     async def update(self, id: UUID, body: ProductUpdate) -> ProductUpdateOut:
+        update_data = body.model_dump(exclude_none=True)
+        update_data["updated_at"] = update_data.get("updated_at", datetime.utcnow())    
         result = await self.collection.find_one_and_update(
             filter={"id": id},
-            update={"$set": body.model_dump(exclude_none=True)},
+            update={"$set": update_data},
             return_document=pymongo.ReturnDocument.AFTER,
         )
+        if not result:
+            raise NotFoundException(message=f"Product not found with filter: {id}")
 
         return ProductUpdateOut(**result)
 
